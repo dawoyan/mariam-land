@@ -12,8 +12,8 @@ android {
         applicationId = "com.dawoyan.mariamland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 59
-        versionName = "0.10.6"
+        versionCode = 60
+        versionName = "0.10.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // real phones only: keeps the AI engine for emulators out of the APK
         ndk { abiFilters += listOf("arm64-v8a") }

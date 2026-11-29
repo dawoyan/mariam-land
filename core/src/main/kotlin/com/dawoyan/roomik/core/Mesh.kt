@@ -290,14 +290,40 @@ class Mesh(
                     }
                     residentParts += start until (out.size / STRIDE)
                 }
-                oval(-67.0, stride, .38f, 58.0, 72.0, .38, 0x344866)
-                oval(67.0, -stride, .38f, 58.0, 72.0, .38, 0x344866)
-                oval(0.0, 0.0, 1.05f, 145.0, 92.0, .32, 0xD96375)
-                oval(-174.0, -stride * .6, 1.07f, 46.0, 54.0, .245, 0xE6B392)
-                oval(174.0, stride * .6, 1.07f, 46.0, 54.0, .245, 0xE6B392)
-                oval(0.0, 0.0, 1.505f, 118.0, 103.0, .155, 0xE6B392)
-                oval(0.0, -23.0, 1.66f, 125.0, 95.0, .08, 0x44352E)
-                oval(0.0, -68.0, 1.515f, 122.0, 61.0, .19, 0x44352E)
+                // Smooth cross-sections form shoulders, waist and tapered limbs rather than floating ovals.
+                fun shaped(dx: Double, dz: Double, sections: List<Triple<Float, Double, Double>>, color: Int) {
+                    val start = out.size / STRIDE
+                    val segments = 20
+                    fun vertex(i: Int, j: Int) {
+                        val (y, rx, rz) = sections[i]
+                        val angle = 2.0 * Math.PI * j / segments
+                        val nx = kotlin.math.cos(angle); val nz = kotlin.math.sin(angle)
+                        v(p + P(dx + nx * rx, dz + nz * rz), y + bob, nx.toFloat(), 0f, nz.toFloat(), color)
+                    }
+                    for (i in 0 until sections.lastIndex) for (j in 0 until segments) {
+                        vertex(i, j); vertex(i + 1, j); vertex(i + 1, j + 1)
+                        vertex(i, j); vertex(i + 1, j + 1); vertex(i, j + 1)
+                    }
+                    residentParts += start until out.size / STRIDE
+                }
+                fun mergeLast() {
+                    val last = residentParts.removeAt(residentParts.lastIndex)
+                    val previous = residentParts.removeAt(residentParts.lastIndex)
+                    residentParts += previous.first..last.last
+                }
+                val leg = listOf(Triple(.03f, 38.0, 50.0), Triple(.10f, 45.0, 52.0), Triple(.38f, 43.0, 48.0), Triple(.72f, 62.0, 65.0), Triple(.76f, 57.0, 58.0))
+                shaped(-65.0, stride, leg, 0x344866)
+                shaped(65.0, -stride, leg, 0x344866)
+                shaped(0.0, 0.0, listOf(Triple(.72f, 120.0, 76.0), Triple(.80f, 135.0, 82.0), Triple(.98f, 110.0, 69.0), Triple(1.15f, 130.0, 76.0), Triple(1.28f, 151.0, 75.0), Triple(1.33f, 95.0, 55.0)), 0xD96375)
+                fun arm(x: Double, z: Double) {
+                    shaped(x, z, listOf(Triple(.83f, 31.0, 34.0), Triple(.90f, 35.0, 38.0), Triple(1.12f, 38.0, 40.0), Triple(1.28f, 43.0, 43.0), Triple(1.31f, 32.0, 33.0)), 0xE6B392)
+                    oval(x, z, .83f, 32.0, 34.0, .055, 0xE6B392); mergeLast()
+                }
+                arm(-155.0, -stride * .6); arm(155.0, stride * .6)
+                oval(0.0, 0.0, 1.505f, 105.0, 96.0, .145, 0xE6B392)
+                shaped(0.0, 0.0, listOf(Triple(1.30f, 52.0, 47.0), Triple(1.39f, 49.0, 45.0)), 0xE6B392); mergeLast()
+                oval(0.0, -27.0, 1.622f, 108.0, 78.0, .055, 0x44352E)
+                oval(0.0, -70.0, 1.49f, 108.0, 40.0, .16, 0x44352E)
                 oval(-40.0, 91.0, 1.535f, 15.0, 5.0, .010, 0xF6F0E8)
                 oval(40.0, 91.0, 1.535f, 15.0, 5.0, .010, 0xF6F0E8)
                 oval(-40.0, 96.0, 1.535f, 6.0, 3.0, .008, 0x45302A)

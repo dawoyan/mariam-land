@@ -350,8 +350,21 @@ fun View3DScreen(vm: AppViewModel) {
             return
         }
         val start = renderer.residentPosition ?: return
-        renderer.command(listOf(start), "coffee", null)
-        residentFeedback = "Ընկերուհիս գալիս է սուրճ խմելու ☕"
+        navigationJob = commandScope.launch {
+            val seat = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                plan.items.filter { it.kind in setOf("chair", "armchair", "sofa") }
+                    .sortedBy { (P(it.x.toDouble(), it.y.toDouble()) - start).len }
+                    .firstNotNullOfOrNull { item ->
+                        val at = P(item.x.toDouble(), item.y.toDouble())
+                        ResidentNavigation.route(navPlan, start, at).takeIf { it.isNotEmpty() }?.let { at to it }
+                    }
+            }
+            if (seat == null) residentFeedback = "Սուրճ խմելու համար հասանելի աթոռ է պետք։"
+            else if (!renderer.busy) {
+                renderer.command(seat.second, "coffee", seat.first)
+                residentFeedback = "Ընկերուհիս գալիս է սուրճ խմելու ☕"
+            }
+        }
     }
     fun startCleaning() {
         navigationJob?.cancel()
@@ -617,7 +630,7 @@ fun View3DScreen(vm: AppViewModel) {
                     fun spots(list: List<com.dawoyan.roomik.core.Model3D>) = list.map { m -> P(m.x.toDouble(), m.y.toDouble()).also { yardAt[it] = m.id } }.sortedBy { (it - start).len }
                     val kitchen = near(setOf("stove")).firstOrNull() ?: near(setOf("fridge")).firstOrNull()
                     val targets = LinkedHashMap<Act, List<P>>()
-                    targets[Act.EAT] = near(setOf("fridge"))
+                    targets[Act.EAT] = near(setOf("chair", "armchair", "sofa"))
                     if (prefs.getInt("pantry_veg", 0) + prefs.getInt("pantry_apples", 0) >= 2) targets[Act.COOK] = near(setOf("stove"))
                     targets[Act.SLEEP] = near(setOf("bed", "bed1"))
                     targets[Act.WASH] = near(setOf("bath", "sink"))
@@ -1723,7 +1736,14 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                 val d = if (reversing) direction * -1.0 else direction
                 residentHeading = kotlin.math.atan2(d.x, d.y)
             }
+            val sitting = command?.action in setOf("eat", "coffee") && !moving && seconds < duration + if (command?.action == "coffee") 18.0 else 5.0
             val sleeping = command?.action == "sleep" && !moving && seconds < duration + 5.0
+            if (sitting && command?.objectAt != null) {
+                current = command.objectAt
+                plan.items.firstOrNull { it.kind in setOf("chair", "armchair", "sofa") && it.x.toDouble() == current.x && it.y.toDouble() == current.y }?.let {
+                    residentHeading = Math.toRadians(it.rot.toDouble())
+                }
+            }
             residentSleeping = sleeping
             if (sleeping && command?.objectAt != null) current = command.objectAt
             residentPosition = current
@@ -1744,7 +1764,7 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             animateCars()
             mesh.residentParts.forEachIndexed { index, range ->
                 if (residentAway) { for (v in range) buffer.put(v * Mesh.STRIDE + 1, base - 5f); return@forEachIndexed }
-                val angle = when (index) { 0, 4 -> walk * if (dancing) .65f else .38f; 1, 3 -> -walk * if (dancing) .65f else .38f; else -> 0f }
+                val angle = if (sitting) { if (index in 3..4) .9f + (sin(seconds * 2.0) * .12).toFloat() else 0f } else when (index) { 0, 4 -> walk * if (dancing) .65f else .38f; 1, 3 -> -walk * if (dancing) .65f else .38f; else -> 0f }
                 val pivotY = base + if (index < 2) .72f else 1.30f
                 for (v in range) {
                     val k = v * Mesh.STRIDE
@@ -1757,12 +1777,13 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
                     val localX = mesh.data[k] - (a.x / 1000).toFloat() + if (dancing) (sin(seconds * 3) * .09).toFloat() else 0f
                     val originalZ = mesh.data[k + 2] - (a.y / 1000).toFloat()
                     val relativeY = mesh.data[k + 1] - pivotY
-                    val localZ = originalZ * cos(angle) - relativeY * sin(angle)
-                    val limbY = pivotY + originalZ * sin(angle) + relativeY * cos(angle)
+                    val legHeight = mesh.data[k + 1] - base
+                    val localZ = if (sitting && index < 2) originalZ + if (legHeight > .38f) .75f - legHeight else .37f else originalZ * cos(angle) - relativeY * sin(angle)
+                    val limbY = if (sitting && index < 2) base + if (legHeight > .38f) .48f else .10f + legHeight else pivotY + originalZ * sin(angle) + relativeY * cos(angle)
                     val rotatedX = localX * ca + localZ * sa
                     val rotatedZ = -localX * sa + localZ * ca
                     buffer.put(k, (a.x / 1000).toFloat() + dx + rotatedX)
-                    buffer.put(k + 1, if (sleeping) base + .52f + (mesh.data[k + 2] - (a.y / 1000).toFloat()) * .35f else (if (index in 0..1 || index in 3..4) limbY else mesh.data[k + 1]) + (if (index >= 2) bob else 0f) + (if (dancing && index in 3..4) .15f + walk * .12f else if (feedingDog && index >= 2) (if (index == 3) -.33f else -.13f) else 0f))
+                    buffer.put(k + 1, if (sleeping) base + .52f + (mesh.data[k + 2] - (a.y / 1000).toFloat()) * .35f else (if (index in 0..1 || index in 3..4) limbY else mesh.data[k + 1]) + (if (index >= 2) bob - if (sitting) .27f else 0f else 0f) + (if (dancing && index in 3..4) .15f + walk * .12f else if (feedingDog && index >= 2) (if (index == 3) -.33f else -.13f) else 0f))
                     buffer.put(k + 2, if (sleeping) (current.y / 1000).toFloat() + (mesh.data[k + 1] - base) * .8f - .65f else (a.y / 1000).toFloat() + dz + rotatedZ)
                     val normalZ = mesh.data[k + 5] * cos(angle) - mesh.data[k + 4] * sin(angle)
                     buffer.put(k + 3, mesh.data[k + 3] * ca + normalZ * sa)
@@ -1778,18 +1799,23 @@ class PlanRenderer(private var mesh: Mesh, private val plan: Plan, private val b
             // Visitors approach and join the resident for the duration of a social activity.
             val social = acting && (dancing || command?.action == "coffee") && !residentAway
             mesh.friendParts.forEachIndexed { friend, parts ->
-                val visible = social && (dancing || friend == 0)
+                val guestSeat = if (sitting && command?.action == "coffee") plan.items.filter { it.kind in setOf("chair", "armchair", "sofa") && (P(it.x.toDouble(), it.y.toDouble()) - current).len > 400.0 }.minByOrNull { (P(it.x.toDouble(), it.y.toDouble()) - current).len } else null
+                val visible = social && (dancing || friend == 0 && guestSeat != null)
                 val arrival = ((seconds - duration - friend * .7) / 2.0).coerceIn(0.0, 1.0)
                 val angle = friend * 2.0 * Math.PI / 3.0
                 val radius = 1.0 + (1.0 - arrival) * 1.5
-                val fx = (current.x / 1000 + kotlin.math.cos(angle) * radius).toFloat()
-                val fz = (current.y / 1000 + kotlin.math.sin(angle) * radius).toFloat()
+                val fx = if (guestSeat != null) guestSeat.x / 1000f else (current.x / 1000 + kotlin.math.cos(angle) * radius).toFloat()
+                val fz = if (guestSeat != null) guestSeat.y / 1000f else (current.y / 1000 + kotlin.math.sin(angle) * radius).toFloat()
                 parts.forEachIndexed { index, range -> for (v in range) {
                     val k = v * Mesh.STRIDE
                     val sway = if (dancing) (sin(seconds * 4 + friend) * .08).toFloat() else 0f
                     buffer.put(k, fx + mesh.data[k] - (a.x / 1000).toFloat() + sway)
-                    buffer.put(k + 1, if (visible) mesh.data[k + 1] + 5f + if (dancing) (kotlin.math.abs(sin(seconds * 5 + friend)) * .06).toFloat() else 0f else base - 5f)
-                    buffer.put(k + 2, fz + mesh.data[k + 2] - (a.y / 1000).toFloat() + if (index < 2 && arrival < 1) (sin(seconds * 8 + index) * .08).toFloat() else 0f)
+                    val friendY = mesh.data[k + 1] + 5f
+                    val legHeight = friendY - base
+                    val seatedY = if (index < 2) base + if (legHeight > .38f) .48f else .10f + legHeight else friendY - .27f
+                    val seatedZ = if (index < 2) if (legHeight > .38f) .75f - legHeight else .37f else 0f
+                    buffer.put(k + 1, if (visible) if (guestSeat != null) seatedY else friendY + if (dancing) (kotlin.math.abs(sin(seconds * 5 + friend)) * .06).toFloat() else 0f else base - 5f)
+                    buffer.put(k + 2, fz + mesh.data[k + 2] - (a.y / 1000).toFloat() + if (guestSeat != null) seatedZ else if (index < 2 && arrival < 1) (sin(seconds * 8 + index) * .08).toFloat() else 0f)
                 } }
             }
             // the watering can: carried to the tree, then tipped while the water pours out

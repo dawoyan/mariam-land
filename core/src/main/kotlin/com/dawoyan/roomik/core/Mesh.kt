@@ -18,6 +18,11 @@ class Light(val id: Int, val x: Float, val y: Float, val z: Float, val room: Int
  * position, normal, colour, then the middle of the wall it belongs to (x, z), its [kind] and the room it is in (-1
  * outside). Walls ([KIND_WALL]) can be lowered by the renderer when they stand between the camera and the plan.
  */
+/** A car's triangles, so the scene can drive it away and back: item [id] standing at [at] (mm) turned [rot]°. */
+data class CarMesh(val id: Int, val at: P, val rot: Int, val range: IntRange)
+
+data class ResidentDoor(val vertices: IntRange, val hinge: P, val turnToClosed: Double)
+
 class Mesh(
     val data: FloatArray, val minX: Float, val minZ: Float, val maxX: Float, val maxZ: Float, val height: Float,
     /** Vertices before the ceilings: what the open-top outside view draws. */
@@ -29,6 +34,13 @@ class Mesh(
     val groundY: Float = 0f,
     val residentParts: List<IntRange> = emptyList(),
     val residentRoute: List<P> = emptyList(),
+    val petParts: List<List<IntRange>> = emptyList(),
+    val residentDoors: List<ResidentDoor> = emptyList(),
+    val feedingFood: IntRange? = null,
+    val wateringCan: IntRange? = null,
+    val waterDrops: IntRange? = null,
+    val cars: List<CarMesh> = emptyList(),
+    val friendParts: List<List<IntRange>> = emptyList(),
 ) {
     val vertexCount: Int get() = data.size / STRIDE
 
@@ -85,6 +97,14 @@ class Mesh(
             val shown = low..top
             val lights = ArrayList<Light>()
             val residentParts = ArrayList<IntRange>()
+            val friendParts = ArrayList<List<IntRange>>()
+            var feedingFood: IntRange? = null
+            val residentDoors = ArrayList<ResidentDoor>()
+            val petParts = listOf(ArrayList<IntRange>(), ArrayList<IntRange>(), ArrayList<IntRange>())
+            var normalY = 0.0
+            val cars = ArrayList<CarMesh>()
+            var wateringCan: IntRange? = null
+            var waterDrops: IntRange? = null
             var residentRoute = emptyList<P>()
             var midX = 0f; var midZ = 0f; var kind = KIND_PLAIN; var room = -1; var base = 0f; var baseDm = 0
             fun v(p: P, y: Float, nx: Float, ny: Float, nz: Float, c: Int) {
@@ -247,6 +267,7 @@ class Mesh(
             if (fi == residentFloor && rooms.isNotEmpty()) {
                 residentRoute = ResidentNavigation.route(plan)
                 val p = residentRoute.firstOrNull() ?: rooms.first().anchor
+                if (residentRoute.isEmpty()) residentRoute = listOf(p)
                 val stride = kotlin.math.sin(residentStep * Math.PI / 4) * 105.0
                 val bob = (kotlin.math.abs(kotlin.math.sin(residentStep * Math.PI / 4)) * 0.025).toFloat()
                 kind = KIND_PLAIN; room = -1
@@ -269,11 +290,11 @@ class Mesh(
                     }
                     residentParts += start until (out.size / STRIDE)
                 }
-                part(-90.0, stride, 130.0, 180.0, 0f, .75f, 0x344866)
-                part(90.0, -stride, 130.0, 180.0, 0f, .75f, 0x344866)
-                part(0.0, 0.0, 340.0, 200.0, .75f, 1.35f + bob, 0xD96375)
-                part(-230.0, -stride * .6, 100.0, 130.0, .85f, 1.3f + bob, 0xE6B392)
-                part(230.0, stride * .6, 100.0, 130.0, .85f, 1.3f + bob, 0xE6B392)
+                oval(-67.0, stride, .38f, 58.0, 72.0, .38, 0x344866)
+                oval(67.0, -stride, .38f, 58.0, 72.0, .38, 0x344866)
+                oval(0.0, 0.0, 1.05f, 145.0, 92.0, .32, 0xD96375)
+                oval(-174.0, -stride * .6, 1.07f, 46.0, 54.0, .245, 0xE6B392)
+                oval(174.0, stride * .6, 1.07f, 46.0, 54.0, .245, 0xE6B392)
                 oval(0.0, 0.0, 1.505f, 118.0, 103.0, .155, 0xE6B392)
                 oval(0.0, -23.0, 1.66f, 125.0, 95.0, .08, 0x44352E)
                 part(0.0, -95.0, 255.0, 70.0, 1.39f + bob, 1.68f + bob, 0x44352E)
@@ -285,6 +306,121 @@ class Mesh(
                 part(0.0, 105.0, 46.0, 10.0, 1.445f + bob, 1.453f + bob, 0xAD555A)
                 part(-28.0, 102.0, 12.0, 8.0, 1.452f + bob, 1.46f + bob, 0xAD555A)
                 part(28.0, 102.0, 12.0, 8.0, 1.452f + bob, 1.46f + bob, 0xAD555A)
+                // Keep separate copies so visitors can be animated without changing the resident.
+                repeat(3) { friend ->
+                    val parts = ArrayList<IntRange>()
+                    residentParts.forEachIndexed { index, range ->
+                        val start = out.size / STRIDE
+                        for (vertex in range) for (component in 0 until STRIDE) {
+                            var value = out[vertex * STRIDE + component]
+                            if (index == 2 && component in 6..8) {
+                                val colors = arrayOf(floatArrayOf(.30f, .56f, .76f), floatArrayOf(.62f, .40f, .68f), floatArrayOf(.30f, .65f, .46f))
+                                value = colors[friend][component - 6]
+                            }
+                            if (component == 1) value -= 5f
+                            out.add(value)
+                        }
+                        parts += start until (out.size / STRIDE)
+                    }
+                    friendParts += parts
+                }
+                // Dog and cat, rounded like animals, separately controlled by the scene renderer.
+                // Parts in order: 0 body, 1 head, 2-5 legs, 6-7 ears, 8 tail, last the bowl.
+                fun ell(dx: Double, dz: Double, cy: Float, rx: Double, rz: Double, ry: Double, color: Int, rings: Int = 8, segs: Int = 12) {
+                    fun vertex(i: Int, j: Int) {
+                        val lat = Math.PI * i / rings; val lon = 2.0 * Math.PI * j / segs
+                        val ux = kotlin.math.sin(lat) * kotlin.math.cos(lon); val uz = kotlin.math.sin(lat) * kotlin.math.sin(lon); val uy = kotlin.math.cos(lat)
+                        var nx = ux / rx; var ny = uy / (ry * 1000); var nz = uz / rz
+                        val l = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-9); nx /= l; ny /= l; nz /= l
+                        v(p + P(dx + ux * rx, dz + uz * rz), cy + (uy * ry).toFloat(), nx.toFloat(), ny.toFloat(), nz.toFloat(), color)
+                    }
+                    for (i in 0 until rings) for (j in 0 until segs) {
+                        vertex(i, j); vertex(i + 1, j); vertex(i + 1, j + 1)
+                        vertex(i, j); vertex(i + 1, j + 1); vertex(i, j + 1)
+                    }
+                }
+                /** A round limb from (x0, z0, y0) to (x1, z1, y1), radius [r0] mm narrowing to [r1]; a point when [r1] is 0. */
+                fun limb(x0: Double, z0: Double, y0: Float, x1: Double, z1: Double, y1: Float, r0: Double, r1: Double, color: Int, segs: Int = 10) {
+                    val ax = x1 - x0; val ay = (y1 - y0) * 1000.0; val az = z1 - z0
+                    val al = kotlin.math.sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(1e-6)
+                    val dx = ax / al; val dy = ay / al; val dz = az / al
+                    // two directions across the limb
+                    var ux = dy * 0.0 - dz * 1.0; var uy = dz * 0.0 - dx * 0.0; var uz = dx * 1.0 - dy * 0.0
+                    if (kotlin.math.sqrt(ux * ux + uy * uy + uz * uz) < 1e-3) { ux = 1.0; uy = 0.0; uz = 0.0 }
+                    val ul = kotlin.math.sqrt(ux * ux + uy * uy + uz * uz); ux /= ul; uy /= ul; uz /= ul
+                    val wx = dy * uz - dz * uy; val wy = dz * ux - dx * uz; val wz = dx * uy - dy * ux
+                    fun ring(k: Int, end: Int): Triple<DoubleArray, Double, Double> {
+                        val an = 2 * Math.PI * k / segs; val c = kotlin.math.cos(an); val sn = kotlin.math.sin(an)
+                        val nx = ux * c + wx * sn; val ny = uy * c + wy * sn; val nz = uz * c + wz * sn
+                        val r = if (end == 0) r0 else r1
+                        val bx = if (end == 0) x0 else x1; val by = (if (end == 0) y0 else y1) * 1000.0; val bz = if (end == 0) z0 else z1
+                        return Triple(doubleArrayOf(bx + nx * r, by + ny * r, bz + nz * r), nx, nz).also { normalY = ny }
+                    }
+                    for (k in 0 until segs) for ((kk, e) in listOf(k to 0, k to 1, k + 1 to 1, k to 0, k + 1 to 1, k + 1 to 0)) {
+                        val (q, nx, nz) = ring(kk, e)
+                        v(p + P(q[0], q[2]), (q[1] / 1000).toFloat(), nx.toFloat(), normalY.toFloat(), nz.toFloat(), color)
+                    }
+                }
+                fun petPart(which: Int, build: () -> Unit) {
+                    val start = out.size / STRIDE
+                    build()
+                    petParts[which] += start until (out.size / STRIDE)
+                }
+                run {
+                    val x = -800.0; val fur = 0xB77B44; val dark = 0x7A4E2D
+                    petPart(0) { ell(x, -20.0, .30f, 135.0, 250.0, .125, fur); ell(x, 150.0, .33f, 120.0, 110.0, .12, fur) }
+                    petPart(0) {
+                        ell(x, 290.0, .50f, 105.0, 100.0, .10, fur)
+                        ell(x, 385.0, .465f, 55.0, 80.0, .05, 0xC99460)
+                        ell(x, 462.0, .49f, 22.0, 16.0, .018, 0x1E1A18, 5, 8)
+                        ell(x - 42.0, 372.0, .54f, 14.0, 10.0, .014, 0x1E1A18, 5, 8); ell(x + 42.0, 372.0, .54f, 14.0, 10.0, .014, 0x1E1A18, 5, 8)
+                    }
+                    for (legX in listOf(-80.0, 80.0)) for (legZ in listOf(-170.0, 150.0)) petPart(0) {
+                        limb(x + legX, legZ, .25f, x + legX, legZ + 10, .04f, 40.0, 32.0, fur); ell(x + legX, legZ + 20, .03f, 38.0, 50.0, .028, fur, 5, 8)
+                    }
+                    for (side in listOf(-1.0, 1.0)) petPart(0) { ell(x + side * 95.0, 275.0, .49f, 28.0, 55.0, .085, dark) }
+                    petPart(0) { limb(x, -250.0, .34f, x, -390.0, .50f, 26.0, 10.0, fur) }
+                    petPart(0) { limb(x, 480.0, .0f, x, 480.0, .06f, 120.0, 110.0, 0xD75F40, 14) }
+                }
+                run {
+                    val x = 800.0; val fur = 0x99979C; val light = 0xC9C7CC
+                    petPart(1) { ell(x, -10.0, .24f, 95.0, 205.0, .095, fur) }
+                    petPart(1) {
+                        ell(x, 245.0, .37f, 85.0, 78.0, .075, fur)
+                        ell(x, 305.0, .345f, 40.0, 34.0, .03, light, 5, 8)
+                        ell(x, 334.0, .36f, 11.0, 8.0, .009, 0xE58AA0, 4, 6)
+                        ell(x - 32.0, 305.0, .395f, 12.0, 9.0, .013, 0x6E9A3A, 5, 8); ell(x + 32.0, 305.0, .395f, 12.0, 9.0, .013, 0x6E9A3A, 5, 8)
+                    }
+                    for (legX in listOf(-55.0, 55.0)) for (legZ in listOf(-140.0, 130.0)) petPart(1) {
+                        limb(x + legX, legZ, .20f, x + legX, legZ, .03f, 26.0, 22.0, fur); ell(x + legX, legZ + 12, .022f, 26.0, 34.0, .02, light, 5, 8)
+                    }
+                    for (side in listOf(-1.0, 1.0)) petPart(1) { limb(x + side * 45.0, 235.0, .425f, x + side * 50.0, 230.0, .505f, 30.0, 0.0, fur, 6) }
+                    petPart(1) {
+                        limb(x, -195.0, .25f, x, -320.0, .33f, 20.0, 16.0, fur)
+                        limb(x, -320.0, .33f, x + 50.0, -360.0, .48f, 16.0, 10.0, fur)
+                    }
+                    petPart(1) { limb(x, 330.0, .0f, x, 330.0, .05f, 100.0, 90.0, 0xD75F40, 14) }
+                }
+                // A mouse for the cat to hunt (pet 2): body, head, tail; shown only while the cat hunts.
+                petPart(2) { ell(0.0, -800.0, .035f, 40.0, 70.0, .035, 0x6E6A66, 6, 10) }
+                petPart(2) { ell(0.0, -715.0, .04f, 26.0, 34.0, .025, 0x7A7570, 5, 8); ell(-18.0, -705.0, .07f, 14.0, 6.0, .014, 0xC9A0A0, 4, 6); ell(18.0, -705.0, .07f, 14.0, 6.0, .014, 0xC9A0A0, 4, 6) }
+                petPart(2) { limb(0.0, -865.0, .02f, 30.0, -1000.0, .012f, 7.0, 3.0, 0xB09A90, 5) }
+                // A small portion of food, animated from her hand to the dog's bowl.
+                val foodStart = out.size / STRIDE
+                box(rect(p + P(0.0, 0.0), P(1.0, 0.0), 65.0, 65.0), 0f, .10f, 0xA2642C)
+                feedingFood = foodStart until out.size / STRIDE
+                // A watering can in her right hand, and drops from its spout; shown only while she waters.
+                val canStart = out.size / STRIDE
+                limb(235.0, 150.0, .56f, 235.0, 150.0, .78f, 80.0, 72.0, 0x3E8E5A, 12)
+                limb(235.0, 215.0, .62f, 235.0, 420.0, .74f, 16.0, 10.0, 0x3E8E5A, 6)
+                limb(235.0, 90.0, .80f, 235.0, 210.0, .80f, 12.0, 12.0, 0x2E6B44, 6)
+                wateringCan = canStart until out.size / STRIDE
+                val dropStart = out.size / STRIDE
+                repeat(8) { ell(235.0, 440.0, .70f, 14.0, 14.0, .02, 0x5AB4F0, 4, 6) }
+                waterDrops = dropStart until out.size / STRIDE
+                // Vacuum head and handle; the renderer shows these only during cleaning.
+                part(260.0, 360.0, 330.0, 220.0, .03f, .13f, 0x375B78)
+                part(260.0, 275.0, 45.0, 45.0, .12f, .95f, 0x8298A8)
             }
 
             // A plinth under the ground floor's walls, down to the ground when the house stands above it.
@@ -443,7 +579,12 @@ class Mesh(
                     val leaf = (along * 0.26 + no * 0.966).norm()
                     val c = hinge + leaf * ((cut.t1 - cut.t0) / 2)
                     room = roomAt(c)
+                    val start = out.size / STRIDE
                     box(rect(c, leaf, (cut.t1 - cut.t0) / 2, 20.0), 0f, y1, 0x9C6B3F)
+                    if (fi == residentFloor) {
+                        val turn = kotlin.math.atan2(leaf.x * along.y - leaf.y * along.x, leaf.x * along.x + leaf.y * along.y)
+                        residentDoors += ResidentDoor(start until out.size / STRIDE, hinge, turn)
+                    }
                 }
             }
 
@@ -584,7 +725,12 @@ class Mesh(
             for (i in if (Layer.FURNITURE in hidden) emptyList() else plan.items) {
                 room = roomAt(P(i.x.toDouble(), i.y.toDouble()))
                 val c = Interior.corners(i)
-                if (i.kind != STAIRS) { for (part in Furniture.parts(i)) box(part.corners, (part.z0 / 1000).toFloat(), (part.z1 / 1000).toFloat(), part.color); continue }
+                if (i.kind != STAIRS) {
+                    val carStart = out.size / STRIDE
+                    for (part in Furniture.parts(i)) box(part.corners, (part.z0 / 1000).toFloat(), (part.z1 / 1000).toFloat(), part.color)
+                    if (i.kind == "car") cars += CarMesh(i.id, P(i.x.toDouble(), i.y.toDouble()), i.rot, carStart until out.size / STRIDE)
+                    continue
+                }
                 val rise = h + SLAB / 1000f
                 val n = maxOf(2, Math.round(rise / 0.175f))
                 for (k in 0 until n) {
@@ -687,7 +833,7 @@ class Mesh(
             }
             val open = out.size / STRIDE
             out.addAll(ceilings)
-            return Mesh(out.toFloatArray(), minX, minZ, maxX, maxZ, root.elevation(top) / 1000f + root.floor(top).wallHeight / 1000f, open, lights, ground, groundY, residentParts, residentRoute)
+            return Mesh(out.toFloatArray(), minX, minZ, maxX, maxZ, root.elevation(top) / 1000f + root.floor(top).wallHeight / 1000f, open, lights, ground, groundY, residentParts, residentRoute, petParts, residentDoors, feedingFood, wateringCan, waterDrops, cars, friendParts)
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
@@ -54,25 +59,32 @@ import com.dawoyan.roomik.R
 import com.dawoyan.roomik.core.PointKind
 import com.dawoyan.roomik.core.allFloors
 import com.dawoyan.roomik.core.YardKind
+import com.dawoyan.roomik.core.growing
 import com.dawoyan.roomik.core.ResidentNavigation
 import com.dawoyan.roomik.core.floor
 import com.dawoyan.roomik.core.groundFloor
 import com.dawoyan.roomik.core.SITE
 import com.dawoyan.roomik.Diagnostics
 import java.util.Locale
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.common.FeatureStatus
 
 private data class HomeProgress(val bedrooms: Int, val bed: Boolean, val toilet: Boolean, val kitchen: Boolean, val lights: Int, val yard: Boolean) {
-    val checks get() = listOf("Спальня" to (bedrooms > 0), "Кровать" to bed, "Туалет" to toilet, "Еда: холодильник и плита" to kitchen, "Свет" to (lights > 0), "Двор" to yard)
+    val checks get() = listOf("Ննջասենյակ" to (bedrooms > 0), "Մահճակալ" to bed, "Զուգարան" to toilet, "Խոհանոց" to kitchen, "Լույս" to (lights > 0), "Բակ" to yard)
     val score: Int get() = checks.count { it.second } * 100 / checks.size
     val complete: Boolean get() = checks.all { it.second }
     fun next(): String = when {
         bedrooms < 1 -> "Мне нужна спальня. Добавьте комнату и выберите тип «Спальня». / Ինձ ննջասենյակ է պետք։"
         !bed -> "Мне нужна кровать, чтобы спать. / Ինձ մահճակալ է պետք։"
-        !toilet -> "Я не вижу туалет. Добавьте его в разделе «Интерьер → Ванная»."
-        !kitchen -> "Нужна кухня: поставьте холодильник и плиту."
+        !toilet -> "Я не вижу туалет. Добавьте его в ванной. / Ես զուգարան չեմ տեսնում։ Ավելացրեք այն լոգասենյակում։"
+        !kitchen -> "Нужна кухня: поставьте холодильник и плиту. / Խոհանոցի համար ավելացրեք սառնարան և վառարան։"
         lights < 1 -> "Дома темно. Интерьер → 💡 Лампа → нажмите внутри комнаты. / Տանը մութ է։ Ինտերիերում ավելացրեք լամպ։"
-        !yard -> "Хочу двор! Добавьте участок / двор в инструментах участка."
-        else -> "Дом готов — он удобный, светлый и мне очень нравится!"
+        !yard -> "Хочу двор! Добавьте участок в инструментах участка. / Ես բակ եմ ուզում։ Ավելացրեք հողամաս։"
+        else -> "Дом готов, мне здесь нравится! / Տունը պատրաստ է, ինձ այստեղ դուր է գալիս։"
     }
 }
 
@@ -89,6 +101,9 @@ fun HumanoidCompanion(vm: AppViewModel) {
     var dialog by remember { mutableStateOf(selected.isEmpty()) }
     var careOpen by remember { mutableStateOf(false) }
     var shopOpen by remember { mutableStateOf(false) }
+    var mindOpen by remember { mutableStateOf(false) }
+    // her mood comes from her needs, kept up to date by the 3D view
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2000); happiness = prefs.getInt("happiness", happiness) } }
     val progress = remember(vm.root) { homeProgress(vm) }
     var navigation by remember(vm.root, vm.floor) { mutableStateOf<ResidentNavigation.Diagnosis?>(null) }
     androidx.compose.runtime.LaunchedEffect(vm.root, vm.floor) {
@@ -103,7 +118,7 @@ fun HumanoidCompanion(vm: AppViewModel) {
     androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(60000); now = System.currentTimeMillis() } }
     val dryTree = vm.root?.allFloors.orEmpty().flatMap { it.models }.firstOrNull { tree ->
         val key = "tree_${vm.root?.id}_${tree.id}"
-        tree.yard?.kind in setOf(YardKind.TREE, YardKind.POPLAR, YardKind.CYPRESS) && prefs.contains(key) && now - prefs.getLong(key, now) >= 14 * 3600000L
+        tree.yard?.kind?.growing == true && prefs.contains(key) && now - prefs.getLong(key, now) >= 14 * 3600000L
     }
     val concern = when {
         navigation?.reason == "no_detected_indoor_room" -> "Я не вижу закрытой комнаты. Проверьте, соединены ли стены. / Ես փակ սենյակ չեմ տեսնում։"
@@ -132,11 +147,12 @@ fun HumanoidCompanion(vm: AppViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(painterResource(portrait), contentDescription = name, modifier = Modifier.height(64.dp).clickable { dialog = true })
                 Text("$face $name · $happiness%", modifier = Modifier.weight(1f).clickable { dialog = true }, style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { mindOpen = true }) { Text("🧠") }
                 TextButton(onClick = { careOpen = true }) { Text("🌱 🐕") }
                 TextButton(onClick = { speak(concern.substringBefore(" / ")) }) { Text("🔊") }
                 TextButton(onClick = { dialog = true }) { Text("💬") }
             }
-            Text("💬 $concern", modifier = Modifier.clickable { dialog = true }, style = MaterialTheme.typography.labelSmall, maxLines = 2)
+            Text("💬 ${concern.substringAfter(" / ", "Տունը դեռ բարելավելու կարիք ունի։")}", modifier = Modifier.clickable { dialog = true }, style = MaterialTheme.typography.labelSmall, maxLines = 2)
             Text(progress.checks.joinToString("  ") { (label, done) -> "${if (done) "✓" else "○"} $label" }, style = MaterialTheme.typography.labelSmall, maxLines = 2)
         }
     }
@@ -149,50 +165,85 @@ fun HumanoidCompanion(vm: AppViewModel) {
             speak("Привет! Я $chosenName, мне $age. Я хочу уютный дом.")
         }
     )
-    if (dialog && selected.isNotEmpty()) ResidentDialog(name, residentAge, portrait, face, progress, concern, pulse, place, speak, { destination ->
+    if (dialog && selected.isNotEmpty()) ResidentDialog(name, residentAge, portrait, face, progress, concern, pulse, place, happiness, speak, { destination ->
         go(destination)
         if (destination == "Магазин") { dialog = false; shopOpen = true }
     }) { dialog = false }
-    if (shopOpen) AlertDialog(onDismissRequest = { shopOpen = false }, title = { Text("🛍️ Магазин") }, text = {
-        Column {
-            Text("Выберите предмет, затем нажмите на пол дома в 2D, чтобы поставить его. Сейчас предметы бесплатны.")
-            TextButton(onClick = { shopOpen = false; go("Дома"); vm.placeShopItem("vacuum") }) { Text("🧹 Пылесос") }
-            TextButton(onClick = { shopOpen = false; go("Дома"); vm.placeShopItem("robot_vacuum") }) { Text("🤖 Робот-пылесос") }
+    // Her creative life: every so often she draws a picture of her day (and, with Gemini Nano, writes a thought).
+    var newDrawing by remember { mutableStateOf<Drawing?>(null) }
+    LaunchedEffect(selected) {
+        if (selected.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(3 * 60000L)
+        while (true) {
+            if (System.currentTimeMillis() - prefs.getLong("last_drawing", 0L) >= 25 * 60000L)
+                runCatching { Artist.createNow(context) }.getOrNull()?.let { newDrawing = it }
+            kotlinx.coroutines.delay(60000L)
         }
-    }, confirmButton = { TextButton(onClick = { shopOpen = false; go("Дома") }) { Text("Домой") } })
+    }
+    newDrawing?.let { d ->
+        AlertDialog(onDismissRequest = { newDrawing = null }, title = { Text("🎨 $name-ը նկար է նկարել քեզ համար") }, text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                DrawingView(d, Modifier.fillMaxWidth())
+                Text("«${d.title}»" + if (d.byAi) " · " + Brain.name(context) else "", style = MaterialTheme.typography.labelMedium)
+            }
+        }, confirmButton = { TextButton(onClick = { newDrawing = null }) { Text("Շնորհակալություն ❤️") } })
+    }
+    if (mindOpen) MindDialog(name, prefs) { mindOpen = false }
+    if (shopOpen) AlertDialog(onDismissRequest = { shopOpen = false }, title = { Text("🛍️ Խանութ") }, text = {
+        Column {
+            Text("Ընտրեք առարկան և 2D տեսքում սեղմեք հատակին՝ տեղադրելու համար։")
+            TextButton(onClick = { shopOpen = false; go("Дома"); vm.placeShopItem("vacuum") }) { Text("🧹 Փոշեկուլ") }
+            TextButton(onClick = { shopOpen = false; go("Дома"); vm.placeShopItem("robot_vacuum") }) { Text("🤖 Ռոբոտ փոշեկուլ") }
+        }
+    }, confirmButton = { TextButton(onClick = { shopOpen = false; go("Дома") }) { Text("Տուն") } })
     if (careOpen) {
         val root = vm.root
         val trees = root?.allFloors.orEmpty().flatMap { it.models }
-            .filter { it.yard?.kind in setOf(YardKind.TREE, YardKind.POPLAR, YardKind.CYPRESS) }
+            .filter { it.yard?.kind?.growing == true }
         var tick by remember { mutableStateOf(System.currentTimeMillis()) }
         var dog by remember { mutableStateOf(prefs.getBoolean("dog", false)) }
+        var cat by remember { mutableStateOf(prefs.getBoolean("cat", false)) }
+        var catFed by remember { mutableStateOf(prefs.getLong("cat_fed", 0L)) }
         var fed by remember { mutableStateOf(prefs.getLong("dog_fed", 0L)) }
         val homeItems = root?.allFloors.orEmpty().flatMap { it.items }
         val hasVacuum = homeItems.any { it.kind == "vacuum" }
         val hasRobot = homeItems.any { it.kind == "robot_vacuum" }
         var cleaned by remember { mutableStateOf(prefs.getLong("cleaned", 0L)) }
         androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); tick = System.currentTimeMillis() } }
-        AlertDialog(onDismissRequest = { careOpen = false; now = System.currentTimeMillis() }, title = { Text("Уход за домом") }, text = {
+        AlertDialog(onDismissRequest = { careOpen = false; now = System.currentTimeMillis() }, title = { Text("Տան խնամք") }, text = {
             Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                Text(if (cleaned == 0L || tick - cleaned > 24 * 3600000L) "🏠 Пора пропылесосить" else "✨ Пол чистый")
-                if (hasVacuum) TextButton(onClick = { cleaned = tick; prefs.edit().putLong("cleaned", tick).apply(); speak("Я пропылесосила дом.") }) { Text("🧹 Попросить пропылесосить") }
-                if (hasRobot) TextButton(onClick = { cleaned = tick; prefs.edit().putLong("cleaned", tick).apply() }) { Text("🤖 Включить робот-пылесос") }
-                if (!hasVacuum || !hasRobot) TextButton(onClick = { careOpen = false; shopOpen = true }) { Text("🛍️ Выбрать пылесос в магазине") }
-                if (trees.isEmpty()) Text("Посадите дерево во дворе: 🌿 → 🌱 Посадить дерево → нажмите на землю.")
+                Text(if (cleaned == 0L || tick - cleaned > 24 * 3600000L) "🏠 Ժամանակն է մաքրել" else "✨ Հատակը մաքուր է")
+                if (hasVacuum) Text("🧹 3D տեսքում սեղմեք փոշեկուլի վրա՝ մաքրումը սկսելու համար։")
+                if (hasRobot) Text("🤖 3D տեսքում սեղմեք փոշեկուլի վրա՝ մաքրումը սկսելու համար։")
+                if (!hasVacuum || !hasRobot) TextButton(onClick = { careOpen = false; shopOpen = true }) { Text("🛍️ Ընտրել փոշեկուլ") }
+                if (trees.isEmpty()) Text("Բակում ծառ տնկեք։")
+                Text("🧺 Տանը՝ 🍎 ${prefs.getInt("pantry_apples", 0)} · 🥕 ${prefs.getInt("pantry_veg", 0)}" + com.dawoyan.roomik.core.Crop.entries.filter { prefs.getInt("pantry_${it.name}", 0) > 0 }.joinToString("") { " · ${it.icon} ${prefs.getInt("pantry_${it.name}", 0)}" })
                 trees.forEach { tree ->
                     val key = "tree_${root?.id}_${tree.id}"
                     val last = prefs.getLong(key, tick).also { if (!prefs.contains(key)) prefs.edit().putLong(key, it).apply() }
                     val dryness = (((tick - last).coerceAtLeast(0L) / 3600000L) * 5).coerceIn(0, 100).toInt()
-                    Text("${tree.name}: сухость $dryness% ${if (dryness >= 70 && (tick / 500) % 2L == 0L) "🔴" else "🌱"}", color = if (dryness >= 70) Color.Red else Color.Unspecified)
-                    TextButton(onClick = { prefs.edit().putLong(key, System.currentTimeMillis()).apply(); tick = System.currentTimeMillis() }) { Text("💧 Полить") }
+                    Text("${tree.name}: չորություն $dryness% ${if (dryness >= 70 && (tick / 500) % 2L == 0L) "🔴" else "🌱"}", color = if (dryness >= 70) Color.Red else Color.Unspecified)
+                    TextButton(onClick = { prefs.edit().putLong(key, System.currentTimeMillis()).apply(); tick = System.currentTimeMillis() }) { Text("💧 Ջրել") }
                 }
-                if (!dog) TextButton(onClick = { dog = true; fed = tick; prefs.edit().putBoolean("dog", true).putLong("dog_fed", tick).apply() }) { Text("🐕 Приютить собаку") }
+                if (!cat) TextButton(onClick = { cat = true; catFed = tick; prefs.edit().putBoolean("cat", true).putLong("cat_fed", tick).apply() }) { Text("🐈 Որդեգրել կատու") }
                 else {
-                    Text(if (tick - fed > 12 * 3600000L) "🐕 Собака голодна" else "🐕 Собака сыта")
-                    TextButton(onClick = { fed = tick; prefs.edit().putLong("dog_fed", tick).apply() }) { Text("🍖 Покормить собаку") }
+                    Text(if (tick - catFed > 12 * 3600000L) "🐈 Կատուն սոված է" else "🐈 Կատուն կուշտ է")
+                    Text("Կերակրելու համար բացեք 3D տեսքը և սեղմեք կատվի կոճակը։")
+                }
+                if (!dog) TextButton(onClick = { dog = true; fed = tick; prefs.edit().putBoolean("dog", true).putLong("dog_fed", tick).apply() }) { Text("🐕 Որդեգրել շուն") }
+                else {
+                    Text(if (tick - fed > 12 * 3600000L) "🐕 Շունը սոված է" else "🐕 Շունը կուշտ է")
+                    TextButton(onClick = {
+                        root?.let { house ->
+                            prefs.edit().putBoolean("pending_feed_dog", true).apply()
+                            careOpen = false
+                            vm.selectFloor(house.groundFloor)
+                            vm.screen = com.dawoyan.roomik.Screen.VIEW3D
+                        }
+                    }) { Text("🍖 Տեսնել և կերակրել շանը") }
                 }
             }
-        }, confirmButton = { TextButton(onClick = { careOpen = false; now = System.currentTimeMillis() }) { Text("Готово") } })
+        }, confirmButton = { TextButton(onClick = { careOpen = false; now = System.currentTimeMillis() }) { Text("Պատրաստ է") } })
     }
 }
 
@@ -218,66 +269,229 @@ private fun CharacterChoice(onPick: (String, String, Int) -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         icon = { Icon(Icons.Filled.Person, null) },
-        title = { Text("Создайте жителя") },
+        title = { Text("Ստեղծեք բնակիչ") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Этот персонаж будет жить в доме, который вы строите.")
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Имя") }, singleLine = true)
-            OutlinedTextField(value = ageText, onValueChange = { ageText = it.filter(Char::isDigit).take(2) }, label = { Text("Возраст") }, singleLine = true, isError = age != null && age !in 4..99)
-            Text("Пол")
+            Text("Այս կերպարը կապրի ձեր կառուցած տանը։")
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Անուն") }, singleLine = true)
+            OutlinedTextField(value = ageText, onValueChange = { ageText = it.filter(Char::isDigit).take(2) }, label = { Text("Տարիք") }, singleLine = true, isError = age != null && age !in 4..99)
+            Text("Սեռ")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(onClick = { gender = "girl"; if (name == "Максим") name = "Марьям" }, label = { Text(if (gender == "girl") "✓ Девочка" else "Девочка") })
-                AssistChip(onClick = { gender = "boy"; if (name == "Марьям") name = "Максим" }, label = { Text(if (gender == "boy") "✓ Мальчик" else "Мальчик") })
+                AssistChip(onClick = { gender = "girl"; if (name == "Максим") name = "Марьям" }, label = { Text(if (gender == "girl") "✓ Աղջիկ" else "Աղջիկ") })
+                AssistChip(onClick = { gender = "boy"; if (name == "Марьям") name = "Максим" }, label = { Text(if (gender == "boy") "✓ Տղա" else "Տղա") })
             }
         } },
-        confirmButton = { TextButton(enabled = name.isNotBlank() && age in 4..99, onClick = { onPick(gender, name.trim(), age!!) }) { Text("Начать строить") } }
+        confirmButton = { TextButton(enabled = name.isNotBlank() && age in 4..99, onClick = { onPick(gender, name.trim(), age!!) }) { Text("Սկսել կառուցել") } }
     )
 }
 
 @Composable
-private fun ResidentDialog(name: String, age: Int, portrait: Int, face: String, progress: HomeProgress, message: String, bob: Float, place: String, speak: (String) -> Unit, go: (String) -> Unit, close: () -> Unit) {
+private fun ResidentDialog(name: String, age: Int, portrait: Int, face: String, progress: HomeProgress, message: String, bob: Float, place: String, happiness: Int, speak: (String) -> Unit, go: (String) -> Unit, close: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("mariam_companion", Context.MODE_PRIVATE) }
+    val model = remember { Generation.getClient() }
+    val scope = rememberCoroutineScope()
+    var aiStatus by remember { mutableStateOf(-1) }
+    var aiBusy by remember { mutableStateOf(false) }
+    var aiError by remember { mutableStateOf("") }
+    var history by remember { mutableStateOf("") }
+    LaunchedEffect(model) {
+        try { aiStatus = model.checkStatus() } catch (_: Exception) { aiStatus = FeatureStatus.UNAVAILABLE }
+    }
+    DisposableEffect(model) { onDispose { model.close() } }
+    var question by remember { mutableStateOf("") }
+    var reply by remember(message, place) { mutableStateOf(message) }
+    // the conversation as bubbles: true = the player, false = her
+    var log by remember { mutableStateOf(listOf(false to message.substringAfter(" / ", message))) }
+    var aiOpen by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.rememberScrollState()
+    LaunchedEffect(log.size) { listState.animateScrollTo(listState.maxValue) }
+    LaunchedEffect(reply) { val text = reply.substringAfter(" / ", reply); if (log.lastOrNull()?.second != text) log = (log + (false to text)).takeLast(30) }
+    fun send() {
+                val asked = question.trim().take(500)
+                if (asked.isEmpty() || aiBusy) return
+                // she writes back in the question's language and always speaks Russian
+                val lang = when { asked.any { it in '\u0530'..'\u058F' } -> "Armenian"; asked.any { it in 'а'..'я' || it in 'А'..'Я' } -> "Russian"; else -> "English" }
+                log = (log + (true to asked)).takeLast(30); question = ""
+                if (aiStatus == FeatureStatus.AVAILABLE || LocalBrain.ready(context)) {
+                    scope.launch {
+                        aiBusy = true
+                        aiError = if (LocalBrain.ready(context)) "Մտածում եմ (${Brain.name(context)})…" else "Մտածում եմ…"
+                        try {
+                            val lastAction = prefs.getString("last_action", "") ?: ""
+                            val lastAt = prefs.getLong("last_action_time", 0L)
+                            val minutesAgo = if (lastAt > 0) (System.currentTimeMillis() - lastAt).coerceAtLeast(0) / 60000 else -1
+                            // the phone's own small model gets a short, plain brief and answers in the question's language
+                            val localSystem = "Ты — $name, тебе $age, ты живёшь в уютном доме в игре. Что известно: ${progress.checks.joinToString { "${it.first} " + if (it.second) "есть" else "нет" }}; сейчас ты: $place; настроение $happiness из 100; последнее дело: ${if (minutesAgo >= 0) "$lastAction, $minutesAgo мин назад" else "нет"}. Отвечай как $name, от первого лица, тепло, одним-двумя короткими предложениями, Ничего не выдумывай. Ответь ровно двумя строками: первая — 'TEXT:' и ответ на языке ${when (lang) { "Armenian" -> "армянском"; "Russian" -> "русском"; else -> "английском" }}; вторая — 'RU:' и тот же ответ по-русски."
+                            val prompt = """You are $name, a friendly resident in a house-building game, age $age. Answer the specific question in one or two natural sentences; use recent conversation for follow-up questions. If you don't know, say so. Do not invent facts, events, capabilities or completed actions. You cannot actually perform actions through chat. Home status: ${progress.checks.joinToString { "${it.first}: ${if (it.second) "present" else "missing"}" }}. Location: $place. Mood: $happiness out of 100. Most recent completed activity: ${if (minutesAgo >= 0) "$lastAction, $minutesAgo minutes ago" else "none recorded"}. These facts are the only known facts about the resident's activities.
+Recent conversation: $history
+User: $asked
+Give exactly two lines: TEXT: followed by your answer in $lang, and RU: followed by the same answer in Russian. No other text."""
+                            val result = (if (aiStatus == FeatureStatus.AVAILABLE && LocalBrain.imported(context) == null) model.generateContent(prompt).candidates.firstOrNull()?.text else LocalBrain.ask(context, "${if (history.isNotBlank()) "Недавний разговор:$history\n\n" else ""}$asked", localSystem, 220)).orEmpty()
+                            val hy0 = Regex("(?im)^\\s*(?:TEXT|HY)\\s*:\\s*(.+)$").find(result)?.groupValues?.get(1)?.trim()
+                            val ru0 = Regex("(?im)^\\s*RU\\s*:\\s*(.+)$").find(result)?.groupValues?.get(1)?.trim()
+                            // a small model may give only one language, or no labels at all
+                            val plain = result.lines().firstOrNull { it.isNotBlank() }?.trim()
+                            val hy = hy0?.takeIf { it.isNotBlank() } ?: ru0 ?: plain
+                            val ru = ru0?.takeIf { it.isNotBlank() } ?: (hy0 ?: plain)?.takeIf { t -> t.any { it in 'а'..'я' || it in 'А'..'Я' } } ?: ""
+                            if (hy.isNullOrBlank()) throw IllegalStateException("Empty response")
+                            reply = "$ru / $hy"
+                            history = (history + "\nUser: $asked\nResident: $ru").takeLast(1200)
+                            aiError = ""
+                            if (ru.any { it in 'а'..'я' || it in 'А'..'Я' }) speak(ru)
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { aiError = "AI-ն չկարողացավ պատասխանել։ Կրկին փորձեք։" }
+                        finally { aiBusy = false }
+                    }
+                } else {
+                reply = when {
+                    asked.contains("настро", ignoreCase = true) || asked.contains("տրամադր", ignoreCase = true) -> "Моё настроение сейчас $happiness процентов. / Իմ տրամադրությունը հիմա $happiness տոկոս է։"
+                    asked.contains("անունդ") || asked.contains("зовут", true) -> "Меня зовут $name. / Իմ անունը $name է։"
+                    asked.contains("տարիք") || asked.contains("лет", true) -> "Мне $age лет. / Ես $age տարեկան եմ։"
+                    asked.contains("որտեղ") || asked.contains("где", true) -> "Сейчас я $place. / Հիմա ես ${if (place == "Дома") "տանն եմ" else "դրսում եմ"}։"
+                    asked.contains("ուտ") || asked.contains("ел", true) -> if (prefs.getLong("routine_eat", 0L) > 0) "Последний приём пищи был ${((System.currentTimeMillis() - prefs.getLong("routine_eat", 0L)).coerceAtLeast(0L) / 60000)} минут назад. / Վերջին անգամ կերել եմ ${((System.currentTimeMillis() - prefs.getLong("routine_eat", 0L)).coerceAtLeast(0L) / 60000)} րոպե առաջ։" else "Я пока не помню, чтобы ела. / Դեռ չեմ հիշում, որ կերած լինեմ։"
+                    asked.contains("տուն") || asked.contains("дом", true) -> message
+                    else -> "Я пока не знаю ответа. Спроси меня о доме, возрасте или настроении. / Դեռ չգիտեմ պատասխանը։ Հարցրու ինձ տան, տարիքի կամ տրամադրության մասին։"
+                }
+                // without AI: the written answer in the question's language (Russian or Armenian), spoken in Russian
+                if (lang == "Russian") reply.substringBefore(" / ").let { reply = "$it / $it" }
+                speak(reply.substringBefore(" / "))
+                }
+    }
     AlertDialog(
         onDismissRequest = close,
-        icon = { Icon(Icons.Filled.Person, null) },
-        title = { Text("$face $name") },
-        text = { Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            var question by remember { mutableStateOf("") }
-            var reply by remember(message, place) { mutableStateOf(message) }
-            Image(painterResource(portrait), null, Modifier.height(150.dp).graphicsLayer { translationY = bob })
-            Text("Вы: Какой дом ты хочешь?")
-            Text("$name${if (age > 0) ", $age" else ""}: Я хочу уютный дом.")
-            progress.checks.forEach { (label, done) -> Text("${if (done) "✓" else "○"} $label") }
-            Text("$name: $reply")
-            Text("Настроение зависит от поездок: работа снижает его, магазин и спортзал повышают.")
-            OutlinedTextField(question, { question = it }, label = { Text("Спросите жителя") }, singleLine = true)
-            TextButton(onClick = {
-                reply = when {
-                    question.contains("настро", ignoreCase = true) || question.contains("почему", ignoreCase = true) -> "После работы я устаю. Магазин и спортзал улучшают моё настроение. / Աշխատանքից հոգնում եմ, իսկ խանութն ու մարզասրահը բարձրացնում են տրամադրությունս։"
-                    else -> message
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(portrait), null, Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).graphicsLayer { translationY = bob / 3 })
+                Column(Modifier.padding(start = 10.dp)) {
+                    Text("$face $name", style = MaterialTheme.typography.titleMedium)
+                    Text("$happiness% · ${when (place) { "Дома" -> "🏠 տանը"; "Работа" -> "💼 աշխատանքում"; "Магазин" -> "🛍️ խանութում"; else -> "🏋️ մարզասրահում" }} · ${progress.checks.count { it.second }}/${progress.checks.size} ✓",
+                        style = MaterialTheme.typography.labelSmall)
                 }
-                speak(reply.substringBefore(" / "))
-            }) { Text("Спросить / Հարցնել") }
-            Text("Сейчас: $place")
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                AssistChip(onClick = { go("Дома") }, label = { Text("🏠") })
-                AssistChip(onClick = { go("Работа") }, label = { Text("💼") })
-                AssistChip(onClick = { go("Магазин") }, label = { Text("🛍️") })
-                AssistChip(onClick = { go("Спортзал") }, label = { Text("🏋️") })
+            }
+        },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(listState), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                log.forEach { (mine, text) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.widthIn(max = 240.dp)) {
+                            Text(text, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+            if (aiError.isNotEmpty()) Text(aiError, style = MaterialTheme.typography.labelSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(question, { question = it }, placeholder = { Text("Գրիր…") }, singleLine = true, modifier = Modifier.weight(1f),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }))
+                if (aiBusy) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(start = 8.dp).size(24.dp), strokeWidth = 2.dp)
+                else IconButton(enabled = question.isNotBlank(), onClick = { send() }) { Icon(Icons.Filled.Send, "Ուղարկել") }
+            }
+            if (aiOpen) {
+            if (aiStatus == FeatureStatus.DOWNLOADABLE) TextButton(enabled = !aiBusy, onClick = {
+                scope.launch {
+                    aiBusy = true
+                    aiError = "Ներբեռնվում է հեռախոսի AI մոդելը…"
+                    try {
+                        model.download().collect { }
+                        aiStatus = model.checkStatus()
+                        aiError = if (aiStatus == FeatureStatus.AVAILABLE) "AI-ն պատրաստ է։" else "Ներբեռնումը չավարտվեց։ Կրկին փորձեք։"
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { aiError = "Չհաջողվեց ներբեռնել AI-ն։ Ստուգեք կապը և կրկին փորձեք։" }
+                    finally { aiBusy = false }
+                }
+            }) { Text("Ներբեռնել հեռախոսի AI-ն") }
+                if (aiStatus != FeatureStatus.AVAILABLE) LocalBrainSetup()
             }
         } },
         confirmButton = { Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { speak(message.substringBefore(" / ")) }) { Icon(Icons.Filled.Campaign, "Озвучить совет") }
-            TextButton(onClick = close) { Text("Строим") }
+            for ((p, e) in listOf("Дома" to "🏠", "Работа" to "💼", "Магазин" to "🛍️", "Спортзал" to "🏋️"))
+                TextButton(onClick = { go(p) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) { Text(e) }
+            TextButton(onClick = { aiOpen = !aiOpen }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) { Text("🤖") }
+            IconButton(onClick = { speak(reply.substringBefore(" / ")) }) { Icon(Icons.Filled.Campaign, "Озвучить") }
+            TextButton(onClick = close) { Text("✕") }
         } }
     )
 }
 
 @Composable
-private fun rememberRussianSpeech(context: Context): (String) -> Unit {
+fun rememberRussianSpeech(context: Context): (String) -> Unit {
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(context) {
         val engine = TextToSpeech(context) { }
         tts = engine
         onDispose { engine.stop(); engine.shutdown() }
     }
-    return { text -> tts?.let { it.language = Locale("ru", "RU"); it.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mariam") } }
+    return { text -> if (context.getSharedPreferences("mariam_companion", Context.MODE_PRIVATE).getBoolean("sound_enabled", true)) tts?.let { it.language = Locale("ru", "RU"); it.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mariam") } }
+}
+
+/** What goes on in her head: needs, what she has learned she likes and dislikes, and her diary. */
+@Composable
+private fun MindDialog(name: String, prefs: android.content.SharedPreferences, close: () -> Unit) {
+    var mind by remember { mutableStateOf(MindStore.load(prefs)) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); mind = MindStore.load(prefs) } }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pictures by remember { mutableStateOf(Artist.drawings(context)) }
+    var thoughts by remember { mutableStateOf(Artist.thoughts(context)) }
+    var big by remember { mutableStateOf<Drawing?>(null) }
+    var drawing by remember { mutableStateOf(false) }
+    var aiCode by remember { mutableStateOf<Int?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { aiCode = Artist.aiStatus(context) }
+    big?.let { d -> AlertDialog(onDismissRequest = { big = null }, title = { Text("🎨 ${d.title}") }, text = { DrawingView(d, Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton(onClick = { big = null }) { Text("Լավ") } }) }
+    AlertDialog(onDismissRequest = close, title = { Text("🧠 $name-ի միտքը") }, text = {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (mind.thought.isNotBlank()) Text("💭 ${mind.thought}", style = MaterialTheme.typography.bodyMedium)
+            Text("Տրամադրություն՝ ${Math.round(mind.mood)}%", style = MaterialTheme.typography.titleSmall)
+            com.dawoyan.roomik.core.Need.entries.forEach { n ->
+                val v = mind.need(n)
+                Text("${n.icon} ${n.hy} ${Math.round(v)}%", style = MaterialTheme.typography.labelMedium)
+                LinearProgressIndicator(progress = { (v / 100).toFloat() }, modifier = Modifier.fillMaxWidth(),
+                    color = if (v < 30) Color(0xFFD9534F) else if (v < 60) Color(0xFFE0A030) else Color(0xFF4CAF50))
+            }
+            val ops = mind.opinions()
+            Text("Ինչ է սովորել (${mind.experiences} փորձ)", style = MaterialTheme.typography.titleSmall)
+            if (ops.isEmpty()) Text("Դեռ փորձում է ամեն ինչ և սովորում, թե ինչն է իրեն դուր գալիս։", style = MaterialTheme.typography.bodySmall)
+            ops.filter { it.third > 3 }.take(4).forEach { (a, slot, _) -> Text("❤️ Սիրում է ${com.dawoyan.roomik.core.SLOT_HY[slot]} ${a.hy} ${a.icon}", style = MaterialTheme.typography.bodySmall) }
+            ops.filter { it.third < -3 }.take(3).forEach { (a, slot, _) -> Text("👎 Չի սիրում ${com.dawoyan.roomik.core.SLOT_HY[slot]} ${a.hy} ${a.icon}", style = MaterialTheme.typography.bodySmall) }
+            if (LocalBrain.ready(context)) Text("🧠 Իր ուղեղը՝ ${Brain.name(context)} ✓ աշխատում է", style = MaterialTheme.typography.titleSmall)
+            else Text("🤖 Gemini Nano: " + when (aiCode) {
+                null -> "ստուգվում է…"
+                FeatureStatus.AVAILABLE -> "աշխատում է ✓"
+                FeatureStatus.DOWNLOADABLE -> "կարելի է ներբեռնել"
+                FeatureStatus.DOWNLOADING -> "ներբեռնվում է…"
+                FeatureStatus.UNAVAILABLE -> "այս հեռախոսը չի աջակցում (${android.os.Build.MODEL})"
+                else -> "սխալ, տես Diagnostics"
+            }, style = MaterialTheme.typography.labelMedium)
+            if (aiCode != null) LocalBrainSetup()
+            if (aiCode == FeatureStatus.DOWNLOADABLE || aiCode == FeatureStatus.DOWNLOADING) TextButton(enabled = !downloading, onClick = {
+                downloading = true
+                scope.launch { Artist.download(); aiCode = Artist.aiStatus(context); downloading = false }
+            }) { Text(if (downloading) "Ներբեռնվում է…" else "⬇ Ներբեռնել Gemini Nano") }
+            Text("🎨 Նկարներ", style = MaterialTheme.typography.titleSmall)
+            if (pictures.isEmpty()) Text("Դեռ ոչինչ չի նկարել։", style = MaterialTheme.typography.bodySmall)
+            else Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pictures.take(12).forEach { d -> DrawingView(d, Modifier.size(72.dp).clickable { big = d }) }
+            }
+            TextButton(enabled = !drawing, onClick = {
+                drawing = true
+                scope.launch {
+                    val d = runCatching { Artist.createNow(context) }.getOrNull()
+                    pictures = Artist.drawings(context); thoughts = Artist.thoughts(context); drawing = false
+                    if (d != null) big = d
+                }
+            }) { Text(if (drawing) "Նկարում է…" else "🎨 Խնդրել նկարել հիմա") }
+            if (thoughts.isNotEmpty()) {
+                Text("💭 Իր մտքերը", style = MaterialTheme.typography.titleSmall)
+                thoughts.take(4).forEach { Text("«$it»", style = MaterialTheme.typography.bodySmall) }
+            }
+            if (mind.diary.isNotEmpty()) {
+                Text("📔 Օրագիր", style = MaterialTheme.typography.titleSmall)
+                mind.diary.takeLast(6).reversed().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = close) { Text("Լավ") } })
 }

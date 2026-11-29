@@ -13,10 +13,32 @@ import kotlin.math.tan
 /** Things built in the yard, made from a few sizes: canopies (навесы) most of all, and a gazebo, arch, swing, grill, tree. */
 enum class YardKind { CANOPY, GAZEBO, ARCH, SWING, BBQ, GREEN_AREA, TREE,
     /** A tall narrow poplar; a cypress or thuja (a slim cone); a power pole with its cross-arm; a rock or boulder. */
-    POPLAR, CYPRESS, POLE, ROCK }
+    POPLAR, CYPRESS, POLE, ROCK,
+    /** A fruit tree with apples to pick; a vegetable garden: beds in rows, to water and harvest. */
+    APPLE_TREE, VEGETABLE_GARDEN,
+    /** Beds of one crop each. */
+    CUCUMBER_BED, POTATO_BED, CABBAGE_BED, PEPPER_BED, PUMPKIN_BED, STRAWBERRY_BED, GREENS_BED }
+
+/** A crop grown in a bed: its name, how many it gives at a harvest, and its colours. */
+enum class Crop(val kind: YardKind, val hy: String, val icon: String, val yield: Int, val leaf: Int, val fruit: Int) {
+    CUCUMBER(YardKind.CUCUMBER_BED, "վարունգ", "🥒", 6, 0x3E8E3A, 0x2F6E2A),
+    POTATO(YardKind.POTATO_BED, "կարտոֆիլ", "🥔", 8, 0x5E9A3C, 0xB58A57),
+    CABBAGE(YardKind.CABBAGE_BED, "կաղամբ", "🥬", 3, 0x7FB35A, 0xA9D48A),
+    PEPPER(YardKind.PEPPER_BED, "պղպեղ", "🌶", 6, 0x4C8F38, 0xD7362B),
+    PUMPKIN(YardKind.PUMPKIN_BED, "դդում", "🎃", 2, 0x4F8B3A, 0xE5862A),
+    STRAWBERRY(YardKind.STRAWBERRY_BED, "ելակ", "🍓", 10, 0x3F8A3A, 0xE0303E),
+    GREENS(YardKind.GREENS_BED, "կանաչի", "🌿", 5, 0x5DAA3C, 0x7CC24F),
+}
+val YardKind.crop: Crop? get() = Crop.entries.firstOrNull { it.kind == this }
+
+/** Trees and beds that need watering. */
+val YardKind.growing: Boolean get() = this == YardKind.TREE || this == YardKind.POPLAR || this == YardKind.CYPRESS || this == YardKind.APPLE_TREE || this == YardKind.VEGETABLE_GARDEN || crop != null
+/** Things that give a harvest. */
+val YardKind.harvest: Boolean get() = this == YardKind.APPLE_TREE || this == YardKind.VEGETABLE_GARDEN || crop != null
 
 /** Things that grow or lie there, not built: nothing to buy for them. */
-val YardKind.natural: Boolean get() = this == YardKind.GREEN_AREA || this == YardKind.TREE || this == YardKind.POPLAR || this == YardKind.CYPRESS || this == YardKind.ROCK
+val YardKind.natural: Boolean get() = this == YardKind.GREEN_AREA || this == YardKind.TREE || this == YardKind.POPLAR || this == YardKind.CYPRESS || this == YardKind.ROCK ||
+    this == YardKind.APPLE_TREE || this == YardKind.VEGETABLE_GARDEN || crop != null
 
 /** A canopy's roof: one slope, two slopes (gable), or a curved vault. */
 enum class RoofShape { SLOPE, GABLE, ARCH }
@@ -129,6 +151,88 @@ object Yard {
         YardKind.CYPRESS -> cypress(s, ru)
         YardKind.POLE -> pole(s, ru)
         YardKind.ROCK -> rock(s, ru)
+        YardKind.APPLE_TREE -> appleTree(s, ru)
+        YardKind.VEGETABLE_GARDEN -> garden(s, ru)
+        YardKind.CUCUMBER_BED, YardKind.POTATO_BED, YardKind.CABBAGE_BED, YardKind.PEPPER_BED,
+        YardKind.PUMPKIN_BED, YardKind.STRAWBERRY_BED, YardKind.GREENS_BED -> bed(s, ru, s.kind.crop!!)
+    }
+
+    private fun slab(part: Part, x0: Double, y0: Double, x1: Double, y1: Double, z0: Double, z1: Double) = part.box(listOf(
+        V(x0, y0, z0), V(x1, y0, z0), V(x1, y1, z0), V(x0, y1, z0), V(x0, y0, z1), V(x1, y0, z1), V(x1, y1, z1), V(x0, y1, z1)))
+
+    private fun appleTree(s: YardSpec, ru: Boolean): List<Part> {
+        val parts = tree(s, ru).toMutableList()
+        val h = s.h.coerceIn(500, 20000).toDouble(); val r = (s.w.coerceAtLeast(300) / 2).toDouble()
+        val apples = Part(t(ru, "Apples", "Яблоки"), 0xC8312B)
+        val c = V(0.0, 0.0, h - r * 0.9); val rnd = java.util.Random(s.w.toLong() * 7 + s.h)
+        val ar = (r * 0.07).coerceIn(45.0, 90.0)
+        // apples just outside the crown, more on its lower half where they hang
+        repeat(18) {
+            val b = rnd.nextDouble() * 2 * PI; val a = PI * (0.35 + rnd.nextDouble() * 0.5)
+            val p = V(c.x + sin(a) * cos(b) * r * 1.02, c.y + sin(a) * sin(b) * r * 1.02, c.z + cos(a) * r * 0.9)
+            blob(apples, p, 3, 6, { t -> ar * sin(PI * t).coerceAtLeast(0.15) }, { t -> p.z + ar - 2 * ar * t })
+        }
+        parts[1] = parts[1].let { crown -> Part(crown.name, 0x3F7A34).also { n -> n.xyz += crown.xyz; n.tri += crown.tri } }
+        return parts + apples
+    }
+
+    /** Beds of one [crop]: soil rows, the plants, and what grows on them, each crop its own shape. */
+    private fun bed(s: YardSpec, ru: Boolean, crop: Crop): List<Part> {
+        val w = s.w.coerceAtLeast(800).toDouble() / 2; val d = s.d.coerceAtLeast(800).toDouble() / 2
+        val soil = Part(t(ru, "Beds", "Грядки"), 0x6B4A32)
+        val leaves = Part(t(ru, "Plants", "Растения"), crop.leaf)
+        val fruit = Part(crop.name.lowercase().replaceFirstChar { it.uppercase() }, crop.fruit)
+        val rnd = java.util.Random(s.w.toLong() * 31 + s.d + crop.ordinal)
+        val step = when (crop) { Crop.PUMPKIN, Crop.CABBAGE -> 650.0; Crop.STRAWBERRY, Crop.GREENS -> 280.0; else -> 400.0 }
+        var y = -d
+        while (y + 600 <= d + 1) {
+            slab(soil, -w, y, w, y + 600, -20.0, 150.0)
+            var x = -w + step / 2; val cy = y + 300
+            while (x < w - step / 3) {
+                val p = V(x, cy, 150.0); val j = rnd.nextDouble()
+                when (crop) {
+                    Crop.CABBAGE -> { blob(leaves, p, 3, 8, { tt -> 230 * sin(PI * tt).coerceAtLeast(0.2) }, { tt -> 150 + 120 - 120 * tt })
+                        blob(fruit, V(x, cy, 230.0), 4, 8, { tt -> 140 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 230 + 130 - 260 * tt }) }
+                    Crop.PUMPKIN -> { blob(leaves, V(x - 120, cy - 80, 150.0), 3, 6, { tt -> 160 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 150 + 80 - 80 * tt })
+                        blob(fruit, V(x + 60, cy + 40, 150.0), 5, 10, { tt -> 200 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 150 + 300 - 300 * tt }) }
+                    Crop.STRAWBERRY -> { blob(leaves, p, 3, 6, { tt -> 110 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 150 + 110 - 110 * tt })
+                        slab(fruit, x - 25 + j * 30, cy + 70, x + 15 + j * 30, cy + 110, 150.0, 190.0) }
+                    Crop.GREENS -> blob(leaves, p, 3, 6, { tt -> 90 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 150 + 260 - 260 * tt }, 0.3, (x * 7 + cy).toLong())
+                    Crop.POTATO -> { blob(leaves, p, 3, 7, { tt -> 170 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 150 + 380 - 380 * tt }, 0.25, (x + cy).toLong())
+                        slab(fruit, x + 110, cy - 40, x + 190, cy + 30, 150.0, 200.0) }
+                    Crop.CUCUMBER -> { blob(leaves, p, 3, 7, { tt -> 160 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 150 + 220 - 220 * tt }, 0.25, (x + cy).toLong())
+                        slab(fruit, x - 40, cy + 110, x + 40, cy + 290, 150.0, 205.0) }
+                    Crop.PEPPER -> { blob(leaves, p, 3, 7, { tt -> 150 * sin(PI * tt).coerceAtLeast(0.1) }, { tt -> 150 + 420 - 420 * tt }, 0.2, (x + cy).toLong())
+                        slab(fruit, x + 80, cy - 30, x + 130, cy + 30, 300.0, 420.0) }
+                }
+                x += step
+            }
+            y += 900
+        }
+        return listOf(soil, leaves, fruit)
+    }
+
+    private fun garden(s: YardSpec, ru: Boolean): List<Part> {
+        val w = s.w.coerceAtLeast(800).toDouble() / 2; val d = s.d.coerceAtLeast(800).toDouble() / 2
+        val soil = Part(t(ru, "Beds", "Грядки"), 0x6B4A32)
+        val plants = Part(t(ru, "Greens", "Зелень"), 0x4E9A3A)
+        val veg = Part(t(ru, "Vegetables", "Овощи"), 0xE07A2A)
+        val tomato = Part(t(ru, "Tomatoes", "Помидоры"), 0xD23A2A)
+        // beds 600 wide along x with 300 paths between them
+        var y = -d; var row = 0
+        while (y + 600 <= d + 1) {
+            slab(soil, -w, y, w, y + 600, -20.0, 150.0)
+            var x = -w + 250; val cy = y + 300
+            while (x < w - 150) {
+                val p = V(x, cy, 150.0)
+                blob(plants, p, 3, 6, { t -> 150 * sin(PI * t).coerceAtLeast(0.1) }, { t -> 150 + 300 - 300 * t })
+                val fruit = if (row % 2 == 0) veg else tomato
+                slab(fruit, x - 45, cy + 90, x + 45, cy + 180, 150.0, 250.0)
+                x += 400
+            }
+            y += 900; row++
+        }
+        return listOf(soil, plants, veg, tomato)
     }
 
     /**
@@ -417,5 +521,9 @@ object Yard {
         YardKind.CYPRESS -> YardSpec(kind, 900, 900, 2500)
         YardKind.POLE -> YardSpec(kind, 1500, 300, 9000, post = 250)
         YardKind.ROCK -> YardSpec(kind, 1600, 1100, 900)
+        YardKind.APPLE_TREE -> YardSpec(kind, 2800, 2800, 3800)
+        YardKind.VEGETABLE_GARDEN -> YardSpec(kind, 3000, 2400, 400)
+        YardKind.CUCUMBER_BED, YardKind.POTATO_BED, YardKind.CABBAGE_BED, YardKind.PEPPER_BED,
+        YardKind.PUMPKIN_BED, YardKind.STRAWBERRY_BED, YardKind.GREENS_BED -> YardSpec(kind, 2400, 1500, 400)
     }
 }

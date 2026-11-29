@@ -12,9 +12,11 @@ android {
         applicationId = "com.dawoyan.mariamland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.3.19"
+        versionCode = 57
+        versionName = "0.10.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // real phones only: keeps the AI engine for emulators out of the APK
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {
@@ -27,9 +29,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    // native libraries compressed in the APK: smaller to download, unpacked on install
+    packaging { jniLibs { useLegacyPackaging = true } }
     buildFeatures {
         compose = true
     }
@@ -44,6 +45,10 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta4")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("com.google.mediapipe:tasks-genai:0.10.24")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

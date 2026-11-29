@@ -1365,6 +1365,13 @@ private fun PlanCanvas(vm: AppViewModel, ed: EditorState, plan: Plan, rooms: Lis
                             ed.gateIndex = if (ed.gateMoving) gi else gates.size - 1
                             ed.gatePlacing = null; ed.gateMoving = false
                         }
+                        // The Door tool also places a pedestrian gate when tapped on a fence.
+                        ed.tool == Tool.DOOR && before.fences.any { Fences.project(it, w).second <= 40.dp.toPx() / ed.scale } -> {
+                            val (f, pr) = before.fences.map { it to Fences.project(it, w) }.minBy { it.second.second }
+                            val kind = GateKind.WICKET
+                            vm.commit(PlanOps.updateFence(before, f.copy(gates = f.gates + Gate(pr.first.roundToInt(), kind.width, kind))), before)
+                            ed.sel = Sel.FenceSel(f.id); ed.gateIndex = f.gates.size
+                        }
                         // a gate of the fence picked is picked by tapping it
                         gateHit != null -> ed.gateIndex = gateHit
                         // the L / R arrow of the wall picked: choose the stone for that side
@@ -3149,7 +3156,7 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                                 ed.yardSpec = Yard.default(YardKind.TREE); ed.itemKind = null; ed.roadArea = false
                             }, label = { Text("🌱 Посадить дерево") })
                             // Exterior objects are deliberately grouped: greenery first, then built yard pieces.
-                            val green = listOf(YardKind.TREE, YardKind.POPLAR, YardKind.CYPRESS, YardKind.ROCK)
+                            val green = listOf(YardKind.TREE, YardKind.APPLE_TREE, YardKind.VEGETABLE_GARDEN, YardKind.CUCUMBER_BED, YardKind.POTATO_BED, YardKind.CABBAGE_BED, YardKind.PEPPER_BED, YardKind.PUMPKIN_BED, YardKind.STRAWBERRY_BED, YardKind.GREENS_BED, YardKind.POPLAR, YardKind.CYPRESS, YardKind.ROCK)
                             // GREEN_AREA is kept only to open older saved plans; new lawns are drawn as closed shapes.
                             val built = YardKind.entries.filter { it !in green && it != YardKind.GREEN_AREA }
                             @Composable fun yardMenu(label: String, kinds: List<YardKind>) = ChipMenu(
@@ -3653,8 +3660,10 @@ private fun SelectionPanel(vm: AppViewModel, ed: EditorState, plan: Plan, rooms:
                         val kinds = GateKind.entries
                         if (ed.gatePlacing != null || ed.gateMoving)
                             FilterChip(true, onClick = { ed.gatePlacing = null; ed.gateMoving = false }, label = { Text("✕ " + stringResource(R.string.gate_tap)) })
-                        else if (gate == null)
-                            ChipMenu("+ " + stringResource(R.string.gate), kinds.map { gateName(it) }) { ed.gatePlacing = kinds[it] }
+                        else {
+                            AssistChip(onClick = { ed.gateIndex = null; ed.gatePlacing = GateKind.WICKET }, label = { Text("+ " + stringResource(R.string.door)) })
+                            ChipMenu("+ " + stringResource(R.string.gate), kinds.map { gateName(it) }) { ed.gateIndex = null; ed.gatePlacing = kinds[it] }
+                        }
                         if (gate != null && !ed.gateMoving) {
                             // the gate picked: its kind, width, place; gone with ✕
                             ChipMenu(gateName(gate.kind), kinds.map { gateName(it) }) { k ->
@@ -4690,13 +4699,18 @@ private fun ModelViewsDialog(m: com.dawoyan.roomik.core.Model3D, onDismiss: () -
 }
 
 fun yardIcon(k: YardKind) = when (k) { YardKind.CANOPY -> "⛺"; YardKind.GAZEBO -> "🛖"; YardKind.ARCH -> "⌒"; YardKind.SWING -> "🎠"; YardKind.BBQ -> "🔥"; YardKind.GREEN_AREA -> "🌱"; YardKind.TREE -> "🌳"
-    YardKind.POPLAR -> "🌲"; YardKind.CYPRESS -> "🌲"; YardKind.POLE -> "⚡"; YardKind.ROCK -> "🪨" }
+    YardKind.POPLAR -> "🌲"; YardKind.CYPRESS -> "🌲"; YardKind.POLE -> "⚡"; YardKind.ROCK -> "🪨"
+    YardKind.APPLE_TREE -> "🍎"; YardKind.VEGETABLE_GARDEN -> "🥕"
+    YardKind.CUCUMBER_BED -> "🥒"; YardKind.POTATO_BED -> "🥔"; YardKind.CABBAGE_BED -> "🥬"; YardKind.PEPPER_BED -> "🌶"; YardKind.PUMPKIN_BED -> "🎃"; YardKind.STRAWBERRY_BED -> "🍓"; YardKind.GREENS_BED -> "🌿" }
 
 @Composable
 fun yardName(k: YardKind): String = stringResource(when (k) {
     YardKind.CANOPY -> R.string.y_canopy; YardKind.GAZEBO -> R.string.y_gazebo; YardKind.ARCH -> R.string.y_arch
     YardKind.SWING -> R.string.y_swing; YardKind.BBQ -> R.string.y_bbq; YardKind.GREEN_AREA -> R.string.y_green_area; YardKind.TREE -> R.string.y_tree
     YardKind.POPLAR -> R.string.y_poplar; YardKind.CYPRESS -> R.string.y_cypress; YardKind.POLE -> R.string.y_pole; YardKind.ROCK -> R.string.y_rock
+    YardKind.APPLE_TREE -> R.string.y_apple_tree; YardKind.VEGETABLE_GARDEN -> R.string.y_vegetable_garden
+    YardKind.CUCUMBER_BED -> R.string.y_cucumber; YardKind.POTATO_BED -> R.string.y_potato; YardKind.CABBAGE_BED -> R.string.y_cabbage; YardKind.PEPPER_BED -> R.string.y_pepper
+    YardKind.PUMPKIN_BED -> R.string.y_pumpkin; YardKind.STRAWBERRY_BED -> R.string.y_strawberry; YardKind.GREENS_BED -> R.string.y_greens
 })
 
 /** A yard construction's sizes and make: for a canopy its roof, trusses and covering too. */

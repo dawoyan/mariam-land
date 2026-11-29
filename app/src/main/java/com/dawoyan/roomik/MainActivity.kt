@@ -55,9 +55,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
 
+    override fun onResume() { super.onResume(); getSharedPreferences("mariam_companion", MODE_PRIVATE).edit().putBoolean("foreground", true).apply() }
+    override fun onPause() { getSharedPreferences("mariam_companion", MODE_PRIVATE).edit().putBoolean("foreground", false).apply(); super.onPause() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Diagnostics.install(this)
+        com.dawoyan.roomik.game.CareWorker.schedule(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         enableEdgeToEdge()
         vm.restoreLastProject()
         if (savedInstanceState == null) take(intent)

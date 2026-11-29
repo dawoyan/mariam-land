@@ -449,6 +449,15 @@
     <string name="y_cypress">Cypress / thuja</string>
     <string name="y_pole">Power pole</string>
     <string name="y_rock">Rock</string>
+    <string name="y_apple_tree">Apple tree</string>
+    <string name="y_vegetable_garden">Vegetable garden</string>
+    <string name="y_cucumber">Cucumber bed</string>
+    <string name="y_potato">Potato bed</string>
+    <string name="y_cabbage">Cabbage bed</string>
+    <string name="y_pepper">Pepper bed</string>
+    <string name="y_pumpkin">Pumpkin bed</string>
+    <string name="y_strawberry">Strawberry bed</string>
+    <string name="y_greens">Herb bed</string>
     <string name="f_ac_out">Air conditioner (outdoor)</string>
     <string name="f_ac_in">Air conditioner (indoor)</string>
     <string name="f_chimney">Chimney</string>

@@ -449,6 +449,15 @@
     <string name="y_cypress">Նոճի / թույա</string>
     <string name="y_pole">Էլեկտրասյուն</string>
     <string name="y_rock">Քար</string>
+    <string name="y_apple_tree">Խնձորենի</string>
+    <string name="y_vegetable_garden">Բանջարանոց</string>
+    <string name="y_cucumber">Վարունգի մարգ</string>
+    <string name="y_potato">Կարտոֆիլի մարգ</string>
+    <string name="y_cabbage">Կաղամբի մարգ</string>
+    <string name="y_pepper">Պղպեղի մարգ</string>
+    <string name="y_pumpkin">Դդմի մարգ</string>
+    <string name="y_strawberry">Ելակի մարգ</string>
+    <string name="y_greens">Կանաչու մարգ</string>
     <string name="f_ac_out">Օդորակիչ (արտաքին)</string>
     <string name="f_ac_in">Օդորակիչ (ներքին)</string>
     <string name="f_chimney">Ծխնելույզ</string>

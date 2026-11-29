@@ -449,6 +449,15 @@
     <string name="y_cypress">Кипарис / туя</string>
     <string name="y_pole">Столб ЛЭП</string>
     <string name="y_rock">Камень</string>
+    <string name="y_apple_tree">Яблоня</string>
+    <string name="y_vegetable_garden">Огород</string>
+    <string name="y_cucumber">Грядка огурцов</string>
+    <string name="y_potato">Грядка картофеля</string>
+    <string name="y_cabbage">Грядка капусты</string>
+    <string name="y_pepper">Грядка перца</string>
+    <string name="y_pumpkin">Грядка тыквы</string>
+    <string name="y_strawberry">Грядка клубники</string>
+    <string name="y_greens">Грядка зелени</string>
     <string name="f_ac_out">Кондиционер (наружный)</string>
     <string name="f_ac_in">Кондиционер (внутренний)</string>
     <string name="f_chimney">Дымоход</string>

@@ -14,6 +14,8 @@ class ResidentSceneTest {
         for (step in 0..40) assertTrue(Geo.inside(assertNotNull(Mesh.residentPosition(plan, step)), room.polygon))
         val mesh = Mesh.build(plan, residentFloor = 0)
         assertTrue(mesh.residentParts.isNotEmpty())
+        assertNotNull(mesh.feedingFood)
+        assertTrue(mesh.feedingFood!!.last < mesh.openCount)
         assertTrue(mesh.residentParts.all { it.first >= mesh.groundCount && it.last < mesh.openCount })
     }
 
@@ -33,6 +35,20 @@ class ResidentSceneTest {
         assertTrue(route.size > 1)
         assertTrue(route.zipWithNext().all { (a, b) -> Interior.canWalk(plan, a, b) })
         assertTrue(route.any { it.x < 4000 } && route.any { it.x > 4000 })
+    }
+
+    @Test fun cleaningVisitsConnectedRoomsAndSkipsClosedOffRooms() {
+        var plan = PlanOps.addRect(Plan("test", "Home"), 0, 0, 4000, 4000)
+        plan = PlanOps.addRect(plan, 4000, 0, 8000, 4000)
+        val start = P(1000.0, 2000.0)
+        val vacuum = P(2000.0, 2000.0)
+        val closed = ResidentNavigation.cleaningRoute(plan, start, vacuum)
+        assertTrue(closed.size > 2)
+        assertTrue(closed.all { it.x < 4000 })
+        plan = assertNotNull(PlanOps.addOpening(plan, OpeningKind.DOOR, P(4000.0, 2000.0), 500.0))
+        val route = ResidentNavigation.cleaningRoute(plan, start, vacuum)
+        assertTrue(route.any { it.x < 4000 } && route.any { it.x > 4000 })
+        assertTrue(route.zipWithNext().all { (a, b) -> Interior.canWalk(plan, a, b) })
     }
 
     @Test fun bothVacuumsCanBePlacedAndRendered() {
@@ -55,6 +71,29 @@ class ResidentSceneTest {
         assertTrue(route.drop(1).any { Geo.inside(it, room.polygon) })
         assertTrue(route.zipWithNext().all { (a, b) -> Interior.canWalk(plan, a, b) })
         assertTrue(ResidentNavigation.diagnose(plan).exteriorEntry)
+    }
+
+    @Test fun exteriorDoorPointIsOutsideAndDoorsHaveMovableLeaves() {
+        var plan = PlanOps.addRect(Plan("test", "Home"), 0, 0, 5000, 4000)
+        assertTrue(ResidentNavigation.exteriorDoor(plan) == null)
+        plan = assertNotNull(PlanOps.addOpening(plan, OpeningKind.DOOR, P(2500.0, 0.0), 500.0))
+        val (outside, direction) = assertNotNull(ResidentNavigation.exteriorDoor(plan))
+        assertTrue(Rooms.detect(plan).none { Geo.inside(outside, it.polygon) })
+        assertTrue(direction.len > .99)
+        assertTrue(Mesh.build(plan, residentFloor = 0).residentDoors.isNotEmpty())
+    }
+
+    @Test fun residentCanWalkFromHouseToDogNearExteriorDoor() {
+        var plan = PlanOps.addRect(Plan("test", "Home"), 0, 0, 5000, 4000)
+        assertTrue(ResidentNavigation.exteriorDoor(plan) == null)
+        plan = assertNotNull(PlanOps.addOpening(plan, OpeningKind.DOOR, P(2500.0, 0.0), 500.0))
+        val (outside, outward) = assertNotNull(ResidentNavigation.exteriorDoor(plan))
+        val target = outside + outward * 800.0
+        val path = ResidentNavigation.route(plan, P(2500.0, 2000.0), target)
+        assertTrue(path.size > 1)
+        assertTrue((path.last() - target).len < 650.0)
+        assertTrue(path.zipWithNext().all { (a, b) -> Interior.canWalk(plan, a, b) })
+        assertTrue(Rooms.detect(plan).none { Geo.inside(path.last(), it.polygon) })
     }
 
     @Test fun missingExteriorDoorProducesAnHonestDiagnostic() {
@@ -110,6 +149,37 @@ class ResidentSceneTest {
         val route = ResidentNavigation.route(plan, start, target)
         assertTrue(route.isNotEmpty())
         assertTrue((route.last() - target).len < 700)
+        assertTrue(route.zipWithNext().all { (a, b) -> Interior.canWalk(plan, a, b) })
+    }
+
+    @Test fun routeKeepsClearOfWallsAndFurniture() {
+        var plan = PlanOps.addRect(Plan("test", "Home"), 0, 0, 4000, 4000)
+        plan = PlanOps.addRect(plan, 4000, 0, 8000, 4000)
+        plan = assertNotNull(PlanOps.addOpening(plan, OpeningKind.DOOR, P(4000.0, 1000.0), 500.0))
+        plan = PlanOps.addItem(plan, "table", 2000, 2000)
+        val route = ResidentNavigation.route(plan, P(1000.0, 3000.0), P(7000.0, 3000.0))
+        assertTrue(route.size > 1)
+        val walls = plan.walls.map { plan.pos(it.a)!! to plan.pos(it.b)!! }
+        val table = Interior.corners(plan.items.single())
+        for ((a, b) in route.zipWithNext()) for (k in 0..20) {
+            val p = a + (b - a) * (k / 20.0)
+            assertTrue(!Geo.inside(p, table))
+            // away from walls except while passing the doorway
+            if ((p - P(4000.0, 1000.0)).len > 600) assertTrue(walls.all { (wa, wb) -> Geo.distToSegment(p, wa, wb) > 150 }, "too close at $p")
+        }
+    }
+
+    @Test fun reachesVacuumInAFurnishedRoomAndCleans() {
+        var plan = PlanOps.addRect(Plan("test", "Home"), 0, 0, 5000, 4000)
+        plan = PlanOps.addRect(plan, 5000, 0, 9000, 4000)
+        plan = assertNotNull(PlanOps.addOpening(plan, OpeningKind.DOOR, P(5000.0, 3000.0), 500.0))
+        plan = PlanOps.addItem(plan, "sofa", 2500, 1000)
+        plan = PlanOps.addItem(plan, "table", 2500, 2300)
+        plan = PlanOps.addItem(plan, "vacuum", 8600, 400)
+        val v = plan.items.last()
+        val route = ResidentNavigation.cleaningRoute(plan, P(800.0, 3200.0), P(v.x.toDouble(), v.y.toDouble()))
+        assertTrue(route.size > 4)
+        assertTrue(route.any { it.x > 5000 } && route.any { it.x < 5000 })
         assertTrue(route.zipWithNext().all { (a, b) -> Interior.canWalk(plan, a, b) })
     }
 }
